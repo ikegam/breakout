@@ -4067,7 +4067,7 @@ void main() {
   <h1>BREAKOUT</h1>
   <p>パドルでボールを打ち返し、壁のブロックをすべて崩せ。</p>
   <p><span class="key">←</span> <span class="key">→</span> / <span class="key">A</span> <span class="key">D</span> かマウスで移動 · <span class="key">Space</span> で発射</p>
-  <p class="dim">固いブロックは2回で割れる · 鋼鉄の檻にボールを入れるとロックされてアイテムが降る · ? で操作説明</p>
+  <p class="dim">固いブロックは2回で割れる · 鋼鉄の檻の扉にボールを通すとロックされてアイテムが降る · ? で操作説明</p>
 </div></div>
 
 <div id="paused" class="screen"><div>
@@ -4090,8 +4090,8 @@ void main() {
     <tr><td class="key">Space</td><td>ボールを発射・ゲーム開始</td></tr>
     <tr><td class="key">x2 / x8</td><td>飛んでいるボールが2倍・8倍 · スコア倍率もアップ</td></tr>
     <tr><td class="key">+3 / +8</td><td>飛んでいるボールがその場で3個・8個増える</td></tr>
-    <tr><td class="key">鋼鉄の檻</td><td>壊れない · 下の隙間からボールを入れるとシャッターが閉まり、6秒間アイテムが降る</td></tr>
-    <tr><td class="key">レベル</td><td>配置が変わる（ちょうちょ・クラゲ・かざん・UFO・おしろ・ドクロ）· どの面も扉の真下に道がある</td></tr>
+    <tr><td class="key">鋼鉄の檻</td><td>壊れない · 開いている扉からボールを入れるとシャッターが閉まり、6秒間アイテムが降る</td></tr>
+    <tr><td class="key">レベル</td><td>檻の形と扉の向きが変わる（しょうめん・よこあな・うらぐち・ふたご・えんとつ・きんこ）</td></tr>
     <tr><td class="key">Esc / P</td><td>一時停止・再開・ゲーム一覧へ</td></tr>
     <tr><td class="key">M</td><td>サウンドのオン・オフ</td></tr>
     <tr><td class="key">?</td><td>このヘルプ</td></tr>
@@ -4322,112 +4322,156 @@ let _helpFrom = 'title';
 // =============================================================================
 // The board is a vertical wall facing the camera: the balls and the paddle fly on a
 // plane just in front of the bricks, and every rule is plain arithmetic in x and y.
-const FIELD = { left: -14.4, right: 14.4, top: 7.9, bottom: -8.4 };
+// The field is narrow on purpose: thirteen bricks across, so the steel cage
+// fills the middle of it and most shots end up somewhere near a door.
+const COLS = 13, ROWS = 12, MAX_BRICKS = COLS * ROWS;
+const BRICK_W = 1.2, BRICK_H = 0.46;
+const PITCH_X = 1.34, PITCH_Y = 0.6;
+const FIELD = { left: -8.85, right: 8.85, top: 7.9, bottom: -8.4 };
+const TOP_Y = FIELD.top - 0.07 - BRICK_H / 2;      // row 0 sits against the ceiling: no way behind it
 const PADDLE_Y = -6.85, PADDLE_H = 0.54, PADDLE_Z = 0.5;
 const BALL_R = 0.22, BALL_Z = 0.6;
-const COLS = 21, ROWS = 11, MAX_BRICKS = COLS * ROWS;
-const BRICK_W = 1.2, BRICK_H = 0.46;
-const PITCH_X = 1.34, PITCH_Y = 0.6, TOP_Y = 6.4;
-const BOARD_W = 31.0, BOARD_H = 18.4, PADDLE_BASE_W = 5.2;
-// A permanent steel cage in the top middle. The ball can be aimed in through
-// the one-brick door at the bottom, then ricochets inside and shakes items loose.
-const CAGE_LEFT = 8, CAGE_RIGHT = 12, CAGE_TOP = 0, CAGE_BOTTOM = 3, CAGE_DOOR = 10;
-const CAGE = {
-  left: (CAGE_LEFT - (COLS - 1) / 2) * PITCH_X - BRICK_W / 2,
-  right: (CAGE_RIGHT - (COLS - 1) / 2) * PITCH_X + BRICK_W / 2,
-  top: TOP_Y + BRICK_H / 2,
-  bottom: TOP_Y - CAGE_BOTTOM * PITCH_Y - BRICK_H / 2,
-};
-// One dot-art sprite per level, cycled. Each sprite is exactly COLS x ROWS:
-// '#' is a brick and '.' is empty. The steel cage always sits in the top
-// middle (its cells are ignored here), and every sprite is drawn around a
-// route to its door: column 10 below row 3. The levels differ in how open
-// that route is, from a wide avenue to a lane plugged by three bricks.
+const BOARD_W = FIELD.right - FIELD.left + 2.2, BOARD_H = 18.4;
+const PADDLE_BASE_W = 3.8, PADDLE_MIN_W = 2.8;
+const cellX = col => (col - (COLS - 1) / 2) * PITCH_X;
+const cellY = row => TOP_Y - row * PITCH_Y;
+
+// One board per level, cycled. Each is exactly COLS x ROWS:
+//   #  brick        S  steel (never breaks)      .  empty
+//   o  the hollow inside of a cage               D  a door into it
+// A ball that gets through a door locks every cage: shutters drop over the
+// doors and items rain for a few seconds. Each board is built around its
+// cage, and puts the doors where its balls naturally end up:
+//   しょうめん  a wide front door at the end of an open avenue
+//   よこあな    side doors, reached by rattling up the chimneys along the walls
+//   うらぐち    the cage has no roof, so the way in is around the back
+//   ふたご      two cages, with doors below and into the shaft between them
+//   えんとつ    a tall narrow cage with a corked door
+//   きんこ      a vault wrapped in bricks, one door on each side
 const LAYOUT_ART = [
-  ['ちょうちょ', [
-    '.###.............###.',
-    '#####...........#####',
-    '##..###.......###..##',
-    '##..####.....####..##',
-    '#########...#########',
-    '.########...########.',
-    '..#######...#######..',
-    '.########...########.',
-    '###..###.....###..###',
-    '###..##.......##..###',
-    '.####...........####.',
+  ['しょうめん', [
+    '###SSSSSSS###',
+    '###SoooooS###',
+    '###SoooooS###',
+    '###SoooooS###',
+    '###SSDDDSS###',
+    '####.....####',
+    '####.....####',
+    '####.....####',
+    '.###.....###.',
+    '.###.....###.',
+    '..##.....##..',
+    '.............',
   ]],
-  ['クラゲ', [
-    '......##.....##......',
-    '....####.....####....',
-    '...#####.....#####...',
-    '..######.....######..',
-    '.#########.#########.',
-    '.###..####.####..###.',
-    '.#########.#########.',
-    '..#.#.#.#...#.#.#.#..',
-    '..#.#.#.#...#.#.#.#..',
-    '....#.#.#...#.#.#....',
-    '....#...#...#...#....',
+  ['よこあな', [
+    '.SSSSSSSSSSS.',
+    '.DoooooooooD.',
+    '.DoooooooooD.',
+    '.SSSSSSSSSSS.',
+    '.###########.',
+    '.###########.',
+    '.###########.',
+    '.###########.',
+    '..#########..',
+    '...#######...',
+    '.....###.....',
+    '.............',
   ]],
-  ['かざん', [
-    '..#...............#..',
-    '.....#.........#.....',
-    '.#.................#.',
-    '....#.#.......#.#....',
-    '.......###.###.......',
-    '......####.####......',
-    '....#############....',
-    '...#######.#######...',
-    '..########.########..',
-    '.###################.',
-    '##########.##########',
+  ['うらぐち', [
+    '.............',
+    '.............',
+    '...SDDDDDS...',
+    '...SoooooS...',
+    '...SoooooS...',
+    '...SSSSSSS...',
+    '..#########..',
+    '..#########..',
+    '..#########..',
+    '..#########..',
+    '...#######...',
+    '....#####....',
   ]],
-  ['UFO', [
-    '.#.................#.',
-    '.....#.........#.....',
-    '......##.....##......',
-    '....####.....####....',
-    '.###################.',
-    '###.##.##...##.##.###',
-    '.........#.#.........',
-    '..#.....#...#.....#..',
-    '.......#.###.#.......',
-    '#.....#..#.#..#.....#',
-    '....##.........##....',
+  ['ふたご', [
+    'SSSSS...SSSSS',
+    'SoooD...DoooS',
+    'SoooD...DoooS',
+    'SSDSS...SSDSS',
+    '##.##...##.##',
+    '##.#######.##',
+    '#############',
+    '##.#######.##',
+    '##.#######.##',
+    '.#..#####..#.',
+    '.............',
+    '.............',
   ]],
-  ['おしろ', [
-    '#.#.#...........#.#.#',
-    '#####...........#####',
-    '##.##...........##.##',
-    '#####.#.......#.#####',
-    '#####################',
-    '##.###############.##',
-    '########.....########',
-    '##.####.......####.##',
-    '#######.......#######',
-    '#######.......#######',
-    '#######.......#######',
+  ['えんとつ', [
+    '####SSSSS####',
+    '####SoooS####',
+    '####SoooS####',
+    '####SoooS####',
+    '####SoooS####',
+    '####SoooS####',
+    '####SoooS####',
+    '####SSDSS####',
+    '####..#..####',
+    '.###.....###.',
+    '..##.....##..',
+    '.............',
   ]],
-  ['ドクロ', [
-    '....####.....####....',
-    '..######.....######..',
-    '.#######.....#######.',
-    '.#######.....#######.',
-    '.###################.',
-    '.##...#########...##.',
-    '.##...###...###...##.',
-    '.#######.....#######.',
-    '..#################..',
-    '...#.#.#.#.#.#.#.#...',
-    '...#.#.#.#.#.#.#.#...',
+  ['きんこ', [
+    '.............',
+    '.............',
+    '.###########.',
+    '.#SSSDDDSSS#.',
+    '.#SoooooooS#.',
+    '..DoooooooD..',
+    '.#SoooooooS#.',
+    '.#SSSDDDSSS#.',
+    '.###########.',
+    '.............',
+    '..#.#.#.#.#..',
+    '.#.#.#.#.#.#.',
   ]],
 ];
-const LAYOUTS = LAYOUT_ART.map(([name, rows]) => ({
-  name,
-  keeps: (row, col) => rows[row]?.[col] === '#',
-}));
+// Read each board once: every patch of 'o' is one cage (kept as the rectangle
+// of world space inside its walls), and each 'D' touching it is one of its doors.
+const LAYOUTS = LAYOUT_ART.map(([name, rows]) => {
+  const at = (row, col) => rows[row]?.[col] ?? '.';
+  const seen = new Set(), cages = [];
+  for (let row = 0; row < ROWS; row++) {
+    for (let col = 0; col < COLS; col++) {
+      if (at(row, col) !== 'o' || seen.has(row * COLS + col)) continue;
+      const cells = [], stack = [[row, col]];
+      seen.add(row * COLS + col);
+      while (stack.length) {
+        const [r, c] = stack.pop();
+        cells.push([r, c]);
+        for (const [dr, dc] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+          const key = (r + dr) * COLS + c + dc;
+          if (at(r + dr, c + dc) === 'o' && !seen.has(key)) { seen.add(key); stack.push([r + dr, c + dc]); }
+        }
+      }
+      const rs = cells.map(cell => cell[0]), cs = cells.map(cell => cell[1]);
+      const doors = [];
+      for (const [r, c] of cells) {
+        for (const [dr, dc] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+          if (at(r + dr, c + dc) === 'D' && !doors.some(d => d.row === r + dr && d.col === c + dc)) {
+            doors.push({ row: r + dr, col: c + dc, x: cellX(c + dc), y: cellY(r + dr) });
+          }
+        }
+      }
+      cages.push({
+        left: cellX(Math.min(...cs)) - PITCH_X / 2, right: cellX(Math.max(...cs)) + PITCH_X / 2,
+        top: cellY(Math.min(...rs)) + PITCH_Y / 2, bottom: cellY(Math.max(...rs)) - PITCH_Y / 2,
+        doors,
+      });
+    }
+  }
+  return { name, at, cages, doors: cages.flatMap(cage => cage.doors) };
+});
 const layoutForLevel = lv => LAYOUTS[(lv - 1) % LAYOUTS.length];
+const MAX_DOORS = Math.max(...LAYOUTS.map(layout => layout.doors.length));
 // Row colours sweep the theme rainbow from top to bottom.
 const ROW_STOPS = ['magenta', 'red', 'orange', 'yellow', 'green', 'cyan'];
 const ROW_COLORS = Array.from({ length: ROWS }, (_, row) => {
@@ -4439,7 +4483,8 @@ const ROW_COLORS = Array.from({ length: ROWS }, (_, row) => {
 });
 const MAX_BALLS = 64, MAX_ITEMS = 10, TRAIL = 8;
 
-let paddle, paddleCore, ballLight, ballMat, steelMat, doorMesh;
+let paddle, paddleCore, ballLight, ballMat, steelMat, doorMeshes = [];
+let cages = [], doors = [];
 let bricks = [], brickMeshes = [], brickMats = [];
 let balls = [], items = [], itemMats = {};
 let ballStuck = true, speed = 8.5, lives = 3, level = 1, combo = 1, broken = 0;
@@ -4467,7 +4512,7 @@ const ITEMS = {
 
 const mix = (a, b, t) => new THREE.Color(a).lerp(new THREE.Color(b), t);
 const toHex = color => `#${color.getHexString()}`;
-const baseSpeed = () => 9.0 + (level - 1) * 1.05;
+const baseSpeed = () => 8.8 + (level - 1) * 0.9;
 
 function makePanelTexture() {
   const canvas = document.createElement('canvas');
@@ -4706,13 +4751,13 @@ function build() {
     roughness: 0.3, metalness: 0.2,
   });
   const railH = new THREE.BoxGeometry(BOARD_W + 0.7, 0.6, 1.3);
-  const railV = new THREE.BoxGeometry(0.6, 18.4, 1.3);
+  const railV = new THREE.BoxGeometry(0.6, BOARD_H, 1.3);
   for (const y of [9.15, -8.85]) {
     const rail = new THREE.Mesh(railH, railMat);
     rail.position.set(0, y, -0.35);
     scene.add(rail);
   }
-  for (const x of [-15.65, 15.65]) {
+  for (const x of [-(BOARD_W / 2 + 0.15), BOARD_W / 2 + 0.15]) {
     const rail = new THREE.Mesh(railV, railMat);
     rail.position.set(x, 0.15, -0.35);
     scene.add(rail);
@@ -4724,7 +4769,7 @@ function build() {
     strip.position.set(0, y, 0.2);
     scene.add(strip);
   }
-  for (const x of [-14.46, 14.46]) {
+  for (const x of [FIELD.left - 0.06, FIELD.right + 0.06]) {
     const strip = new THREE.Mesh(stripV, glowMat);
     strip.position.set(x, -0.25, 0.2);
     scene.add(strip);
@@ -4743,13 +4788,15 @@ function build() {
     emissiveIntensity: PALETTE.mode === 'dark' ? 0.06 : 0.01,
   });
   // The one-brick shutter that seals the cage while the item shower runs.
-  doorMesh = new THREE.Mesh(brickGeo, steelMat);
-  doorMesh.position.set(0, TOP_Y - CAGE_BOTTOM * PITCH_Y, 0);
-  doorMesh.scale.set(1, 1, 1.5);
-  doorMesh.visible = false;
-  doorMesh.castShadow = true;
-  doorMesh.receiveShadow = true;
-  scene.add(doorMesh);
+  for (let i = 0; i < MAX_DOORS; i++) {
+    const doorMesh = new THREE.Mesh(brickGeo, steelMat);
+    doorMesh.scale.set(1, 1, 1.5);
+    doorMesh.visible = false;
+    doorMesh.castShadow = true;
+    doorMesh.receiveShadow = true;
+    scene.add(doorMesh);
+    doorMeshes.push(doorMesh);
+  }
   brickMats = ROW_COLORS.map(hex => {
     const color = new THREE.Color(hex);
     const armor = color.clone().lerp(new THREE.Color(1, 1, 1), 0.36);
@@ -4901,7 +4948,7 @@ function build() {
 
   // Cool accent light from the top corner, so the board is not lit flat.
   const rim = new THREE.PointLight(PALETTE.cyan, PALETTE.mode === 'dark' ? 24 : 8, 26, 2);
-  rim.position.set(-8, 6, 4);
+  rim.position.set(-5, -1, 7);
   scene.add(rim);
 
   renderer.domElement.addEventListener('pointermove', () => { mouseActive = true; });
@@ -4963,32 +5010,23 @@ function clearItems() {
   }
 }
 
-function isSteelCell(row, col) {
-  if (row < CAGE_TOP || row > CAGE_BOTTOM || col < CAGE_LEFT || col > CAGE_RIGHT) return false;
-  if (row === CAGE_TOP) return true;
-  if (col === CAGE_LEFT || col === CAGE_RIGHT) return true;
-  if (row === CAGE_BOTTOM) return col !== CAGE_DOOR;
-  return false;
+// The cage a point is in, or null. `margin` shrinks each cage: 0 is anywhere
+// between its walls, DEEP is far enough in that a shutter can drop behind the ball.
+const DEEP = 0.16;
+function cageAt(p, margin = 0) {
+  for (const cage of cages) {
+    if (p.x > cage.left + margin && p.x < cage.right - margin &&
+        p.y > cage.bottom + margin && p.y < cage.top - margin) return cage;
+  }
+  return null;
 }
 
-function isCageDoor(row, col) {
-  return row === CAGE_BOTTOM && col === CAGE_DOOR;
-}
-
-// The chamber itself is hollow, so a ball that slips through the door can
-// rattle around freely while the shutter is down.
-function isCageInterior(row, col) {
-  return row > CAGE_TOP && row < CAGE_BOTTOM && col > CAGE_LEFT && col < CAGE_RIGHT;
-}
-
-function insideCage(p) {
-  return p.x > CAGE.left && p.x < CAGE.right && p.y > CAGE.bottom && p.y < CAGE.top;
-}
-
-// Deep enough that the shutter can drop behind the ball without clipping it out.
-function deepInsideCage(p) {
-  return p.x > CAGE.left + BALL_R && p.x < CAGE.right - BALL_R &&
-    p.y > CAGE.bottom + BRICK_H + BALL_R && p.y < CAGE.top - BALL_R;
+function setShutters(down) {
+  for (let i = 0; i < doorMeshes.length; i++) {
+    const door = doors[i];
+    doorMeshes[i].visible = down && !!door;
+    if (door) doorMeshes[i].position.set(door.x, door.y, 0);
+  }
 }
 
 function lockCage() {
@@ -4997,15 +5035,11 @@ function lockCage() {
   cageLockTimer = CAGE_LOCK_TIME;
   cageDropTimer = 0.12;
   steelPulse = 1;
-  if (doorMesh) doorMesh.visible = true;
-  const doorTop = TOP_Y - CAGE_BOTTOM * PITCH_Y + BRICK_H / 2;
+  setShutters(true);
   for (const b of balls) {
-    if (!b.active || !insideCage(b.mesh.position)) continue;
-    if (b.mesh.position.y < doorTop + BALL_R + 0.05) {
-      b.mesh.position.y = doorTop + BALL_R + 0.05;
-      b.vel.y = Math.abs(b.vel.y);
-    }
+    if (!b.active || !cageAt(b.mesh.position)) continue;
     b.vel.x += (random() - 0.5) * 4.5;   // stir it, so it rattles every wall
+    b.vel.y += (random() - 0.5) * 4.5;
     const mag = Math.hypot(b.vel.x, b.vel.y) || 1;
     b.vel.x = (b.vel.x / mag) * speed;
     b.vel.y = (b.vel.y / mag) * speed;
@@ -5021,17 +5055,21 @@ function unlockCage() {
   cageLocked = false;
   cageLockTimer = 0;
   cageCooldown = 1.2;                 // let the ball actually leave first
-  if (doorMesh) doorMesh.visible = false;
+  setShutters(false);
   steelPulse = 1;
-  // Aim every trapped ball straight at the open door, so the game always gets
-  // back to the bricks instead of bouncing in there forever.
-  const doorY = TOP_Y - CAGE_BOTTOM * PITCH_Y;
+  // Aim every trapped ball straight at its nearest door, so the game always
+  // gets back to the bricks instead of bouncing in there forever.
   for (const b of balls) {
-    if (!b.active || !insideCage(b.mesh.position)) continue;
-    const dx = -b.mesh.position.x;
-    const dy = doorY - b.mesh.position.y;
-    const mag = Math.hypot(dx, dy) || 1;
-    b.vel.set((dx / mag) * speed, (dy / mag) * speed);
+    const cage = b.active && cageAt(b.mesh.position);
+    if (!cage) continue;
+    const p = b.mesh.position;
+    let best = null, bestD = Infinity;
+    for (const door of cage.doors) {
+      const d = Math.hypot(door.x - p.x, door.y - p.y);
+      if (d < bestD) { bestD = d; best = door; }
+    }
+    if (!best) continue;
+    b.vel.set(((best.x - p.x) / (bestD || 1)) * speed, ((best.y - p.y) / (bestD || 1)) * speed);
   }
   shake = Math.max(shake, 0.2);
   showBanner('CAGE OPEN', 'またね', 900);
@@ -5049,25 +5087,24 @@ function buildBoard() {
   cageLockTimer = 0;
   cageDropTimer = 0;
   cageCooldown = 0;
-  if (doorMesh) doorMesh.visible = false;
   const toughRows = Math.min(3, level);
   const layout = layoutForLevel(level);
+  cages = layout.cages;
+  doors = layout.doors;
+  setShutters(false);
   for (let row = 0; row < ROWS; row++) {
     for (let col = 0; col < COLS; col++) {
       const mesh = brickMeshes[row * COLS + col];
-      if (isCageDoor(row, col) || isCageInterior(row, col)) {
-        mesh.visible = false;
-        continue;
-      }
-      const steel = isSteelCell(row, col);
-      if (!steel && !layout.keeps(row, col)) {
+      const kind = layout.at(row, col);
+      const steel = kind === 'S';
+      if (!steel && kind !== '#') {
         mesh.visible = false;
         continue;
       }
       const tough = row < toughRows && !steel;
       const color = steel ? PALETTE.cyan : ROW_COLORS[row];
       mesh.material = steel ? steelMat : tough ? brickMats[row].armor : brickMats[row].normal;
-      mesh.position.set((col - (COLS - 1) / 2) * PITCH_X, TOP_Y - row * PITCH_Y, 0);
+      mesh.position.set(cellX(col), cellY(row), 0);
       mesh.scale.set(1, 1, steel || tough ? 1.5 : 1);
       mesh.visible = true;
       bricks.push({
@@ -5193,23 +5230,19 @@ function collideWalls(b) {
 function collideBricks(b) {
   const p = b.mesh.position;
   if (cageLocked) {
-    // The closed shutter is a solid brick for the moment.
-    const dx = p.x;
-    const dy = p.y - (TOP_Y - CAGE_BOTTOM * PITCH_Y);
-    const ox = BRICK_W / 2 + BALL_R - Math.abs(dx);
-    const oy = BRICK_H / 2 + BALL_R - Math.abs(dy);
-    if (ox > 0 && oy > 0) {
+    // The closed shutters are solid for the moment.
+    for (const door of doors) {
+      const dx = p.x - door.x;
+      const dy = p.y - door.y;
+      const ox = BRICK_W / 2 + BALL_R - Math.abs(dx);
+      const oy = BRICK_H / 2 + BALL_R - Math.abs(dy);
+      if (ox <= 0 || oy <= 0) continue;
       if (ox < oy) {
         p.x += Math.sign(dx || 1) * ox;
         b.vel.x = Math.sign(dx || 1) * Math.abs(b.vel.x);
       } else {
-        // Push back the way the ball came, so the shutter never squeezes a
-        // freshly caught ball out through the bottom.
-        const up = b.vel.y <= 0;
-        p.y = up
-          ? TOP_Y - CAGE_BOTTOM * PITCH_Y + BRICK_H / 2 + BALL_R
-          : TOP_Y - CAGE_BOTTOM * PITCH_Y - BRICK_H / 2 - BALL_R;
-        b.vel.y = up ? Math.abs(b.vel.y) : -Math.abs(b.vel.y);
+        p.y += Math.sign(dy || 1) * oy;
+        b.vel.y = Math.sign(dy || 1) * Math.abs(b.vel.y);
       }
       steelPulse = Math.max(steelPulse, 0.6);
       sound(220, 0.04, 'square', 180, 0.03);
@@ -5245,12 +5278,12 @@ function hitBrick(brick, b) {
     sound(880 + random() * 320, 0.04, 'triangle', 620 + random() * 160, 0.045);
     noise(0.03, 0.05, 7200);
     shake = Math.max(shake, 0.07);
-    const inside = px > CAGE.left && px < CAGE.right && py > CAGE.bottom && py < CAGE.top;
+    const inside = !!cageAt(b.mesh.position);
     const teach = !steelTaught;
     if (teach) steelTaught = true;
-    if (teach || (elapsed >= brick.dropAt && (inside || random() < 0.4))) {
+    if (teach || (elapsed >= brick.dropAt && (inside || random() < 0.25))) {
       brick.dropAt = elapsed + 1.0 + random() * 0.8;
-      dropItem(brick.x, brick.y, teach ? 'x2' : randomBallKind(true));
+      dropItem(brick.x, brick.y, teach ? 'x2' : inside ? randomBallKind(true) : random() < 0.7 ? 'x2' : '+3');
     }
     return;
   }
@@ -5491,7 +5524,7 @@ function nextLevel() {
   level++;
   buildBoard();
   speed = baseSpeed();
-  setPaddleWidth(Math.max(3.6, PADDLE_BASE_W - (level - 1) * 0.24));
+  setPaddleWidth(Math.max(PADDLE_MIN_W, PADDLE_BASE_W - (level - 1) * 0.14));
   for (const b of balls) {
     b.active = false;
     b.mesh.visible = false;
@@ -5598,7 +5631,7 @@ function update(dt) {
   }
 
   if (cageCooldown > 0) cageCooldown = Math.max(0, cageCooldown - dt);
-  const caught = balls.some(b => b.active && deepInsideCage(b.mesh.position));
+  const caught = balls.some(b => b.active && cageAt(b.mesh.position, DEEP));
   if (caught && !cageLocked && cageCooldown <= 0) lockCage();
 
   if (cageLocked) {
@@ -5606,8 +5639,9 @@ function update(dt) {
     cageDropTimer -= dt;
     if (cageDropTimer <= 0) {
       cageDropTimer = 0.42 + random() * 0.22;
-      const x = CAGE.left + 0.9 + random() * (CAGE.right - CAGE.left - 1.8);
-      dropItem(x, CAGE.top - 0.7, randomBallKind(true));
+      const cage = cages[Math.floor(random() * cages.length)];
+      const x = cage.left + 0.5 + random() * (cage.right - cage.left - 1.0);
+      dropItem(x, cage.top - 0.5, randomBallKind(true));
     }
     if (cageLockTimer <= 0) unlockCage();
   }
@@ -5694,7 +5728,7 @@ function draw(dt) {
     paddleCore.material.emissiveIntensity =
       (PALETTE.mode === 'dark' ? 2.2 : 0.5) + Math.sin(elapsed * 4) * 0.35;
 
-    const inCage = balls.some(b => b.active && insideCage(b.mesh.position));
+    const inCage = balls.some(b => b.active && cageAt(b.mesh.position));
     steelPulse = Math.max(0, steelPulse - dt * 2.2);
     if (steelMat) {
       const lockGlow = cageLocked ? 0.35 + Math.sin(elapsed * 9) * 0.18 : 0;
