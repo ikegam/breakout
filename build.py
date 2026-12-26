@@ -1,10 +1,18 @@
 #!/usr/bin/env python3
-"""Rebuild index.html from the Game Vibes copy: inline three.js, add link-card metadata."""
-import pathlib
+"""Compile the Rust engine into the Game Vibes copy, then rebuild index.html from it:
+inline three.js, add link-card metadata."""
+import base64, pathlib, re, subprocess
+ENGINE = pathlib.Path(__file__).resolve().with_name('engine')
 VIBES = pathlib.Path.home() / 'Games/vibes'
 BASE = 'https://ikegam.github.io/breakout'
 DESC = 'ブロックを全部崩しながらハイスコアを目指す3Dブロック崩し。ブラウザでそのまま遊べます。'
-src = (VIBES / 'breakout/index.html').read_text()
+TARGET = 'wasm32-unknown-unknown'          # once: rustup target add wasm32-unknown-unknown
+subprocess.run(['cargo', 'build', '--release', '--locked', '--target', TARGET], cwd=ENGINE, check=True)
+wasm = base64.b64encode((ENGINE / f'target/{TARGET}/release/breakout_engine.wasm').read_bytes()).decode()
+page = VIBES / 'breakout/index.html'
+src, found = re.subn(r"^const ENGINE = '[^']*';$", f"const ENGINE = '{wasm}';", page.read_text(), flags=re.M)
+assert found == 1, 'const ENGINE'
+page.write_text(src)
 three = (VIBES / 'three.min.js').read_text()
 assert '</script' not in three
 def sub(old, new):
