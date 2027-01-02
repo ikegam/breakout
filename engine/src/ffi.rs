@@ -44,6 +44,12 @@ pub unsafe extern "C" fn game_random(game: *mut Game) -> f64 {
     (*game).random()
 }
 
+/// How rounds start from the next reset on. Out-of-range values are clamped.
+#[no_mangle]
+pub unsafe extern "C" fn game_configure(game: *mut Game, level: u32, lives: i32, speed: f64, lock_time: f64) {
+    (*game).configure(Setup { level, lives, speed, lock_time })
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn game_reset(game: *mut Game) {
     (*game).reset()

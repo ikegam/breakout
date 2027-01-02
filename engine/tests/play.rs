@@ -53,3 +53,48 @@ fn every_board_is_whole() {
         assert!(board.cages.iter().all(|cage| !cage.doors.is_empty()), "{} has a sealed cage", board.name);
     }
 }
+
+/// Every board must lock its cage and then clear, however long its balls take to find the way.
+#[test]
+fn every_board_locks_and_clears() {
+    for level in 1..=layout::LAYOUTS.len() as u32 {
+        let name = layout::LAYOUTS[level as usize - 1].0;
+        let (mut locks, mut clears) = (0, 0);
+        for seed in 1..=8 {
+            let mut game = Game::new(seed, true);
+            game.configure(Setup { level, lives: 9, ..Setup::default() });
+            game.reset();
+            let mut locked = false;
+            for step in 0..(5.0 * 60.0 / STEP) as u32 {
+                let lowest = game.view.balls.iter().filter(|b| b.active != 0.0).min_by(|a, b| a.y.total_cmp(&b.y));
+                let target = lowest.map(|b| b.x + (step as f64 * 0.003).sin() * 1.4);
+                game.update(STEP, Input { steer: 0.0, target, launch: true });
+                game.view.event_count = 0.0;
+                locked |= game.view.status.locked != 0.0;
+                if game.view.status.level > level as f64 {
+                    clears += 1;
+                    break;
+                }
+                if game.view.status.lives == 0.0 {
+                    break;
+                }
+            }
+            locks += locked as u32;
+        }
+        println!("{name}: locked {locks}/8, cleared {clears}/8");
+        assert!(locks >= 6, "{name} locked in only {locks} of 8 rounds");
+        assert!(clears >= 6, "{name} cleared in only {clears} of 8 rounds");
+    }
+}
+
+#[test]
+fn a_round_starts_as_configured() {
+    let mut game = Game::new(1, true);
+    game.configure(Setup { level: 8, lives: 5, speed: 1.0, lock_time: 6.0 });
+    game.reset();
+    assert_eq!((game.view.status.level, game.view.status.lives), (8.0, 5.0));
+    assert!(game.view.status.paddle_width < PADDLE_BASE_W);
+    game.configure(Setup { level: 0, lives: 0, speed: f64::INFINITY, lock_time: -1.0 });
+    game.reset();
+    assert_eq!((game.view.status.level, game.view.status.lives), (1.0, 1.0));
+}

@@ -12,12 +12,16 @@
 //!   ふたご      two cages, with doors below and into the shaft between them
 //!   えんとつ    a tall narrow cage with a corked door
 //!   きんこ      a vault wrapped in bricks, one door on each side
+//!   たからばこ  bricks inside the cage: the board only clears from within
+//!   にかいだて  two cages joined by a door, so one lock can lead to the next
+//!   かざぐるま  four small cages, each with its doors facing a different way
+//! A cage's hollow must be a rectangle, though bricks may stand inside it.
 
 use crate::{cell_x, cell_y, COLS, PITCH_X, PITCH_Y, ROWS};
 
 type Art = [&'static str; ROWS];
 
-pub const LAYOUTS: [(&str, Art); 6] = [
+pub const LAYOUTS: [(&str, Art); 9] = [
     ("しょうめん", [
         "###SSSSSSS###",
         "###SoooooS###",
@@ -101,6 +105,48 @@ pub const LAYOUTS: [(&str, Art); 6] = [
         ".............",
         "..#.#.#.#.#..",
         ".#.#.#.#.#.#.",
+    ]),
+    ("たからばこ", [
+        ".............",
+        "..SSSSSSSSS..",
+        "..SoooooooS..",
+        "..So##o##oS..",
+        "..So##o##oS..",
+        "..SoooooooS..",
+        "..SSSDDDSSS..",
+        "#...........#",
+        "##...###...##",
+        "###.#####.###",
+        ".###.....###.",
+        "..##.....##..",
+    ]),
+    ("にかいだて", [
+        "##SSSSSSSSS##",
+        "##DoooooooD##",
+        "##SoooooooS##",
+        "##SSSSDSSSS##",
+        "###SoooooS###",
+        "###SoooooS###",
+        "###SSDDDSS###",
+        "####.....####",
+        ".###.....###.",
+        "..##.....##..",
+        "...#.....#...",
+        ".............",
+    ]),
+    ("かざぐるま", [
+        "SSSSS###SSSSS",
+        "SoooD...SoooS",
+        "SoooD...SoooS",
+        "SSSSS...SDDSS",
+        "..##.....##..",
+        ".####...####.",
+        "..##.....##..",
+        "SSDDS...SSSSS",
+        "SoooS...DoooS",
+        "SoooS...DoooS",
+        "SSSSS...SSSSS",
+        ".....###.....",
     ]),
 ];
 

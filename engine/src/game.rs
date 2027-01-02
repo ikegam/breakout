@@ -5,10 +5,26 @@ use crate::view::{EVENT_LEN, MAX_EVENTS};
 use crate::*;
 use std::f64::consts::PI;
 
-const CAGE_LOCK_TIME: f64 = 6.0;
 /// Far enough into a cage that a shutter can drop behind the ball.
 const DEEP: f64 = 0.16;
 const MAX_POWER: f64 = 64.0;
+
+/// How a round starts. The page fills this from its launch options.
+#[derive(Clone, Copy, Debug)]
+pub struct Setup {
+    pub level: u32,
+    pub lives: i32,
+    /// Multiplies every ball speed.
+    pub speed: f64,
+    /// Seconds the cages stay locked.
+    pub lock_time: f64,
+}
+
+impl Default for Setup {
+    fn default() -> Setup {
+        Setup { level: 1, lives: 3, speed: 1.0, lock_time: 6.0 }
+    }
+}
 
 pub struct Input {
     /// -1 left, 1 right, 0 neither.
@@ -151,6 +167,7 @@ pub struct Game {
     pub view: View,
     seed: u32,
     dark: bool,
+    setup: Setup,
     layouts: Vec<Layout>,
 
     bricks: Vec<Brick>,
@@ -211,6 +228,7 @@ impl Game {
             },
             seed,
             dark,
+            setup: Setup::default(),
             layouts: layout::all(),
             bricks: Vec::with_capacity(MAX_BRICKS),
             balls: [Ball { scale: 1.0, ..Ball::default() }; MAX_BALLS],
@@ -261,9 +279,19 @@ impl Game {
         self.layouts.iter().map(|layout| layout.doors.len()).max().unwrap_or(0)
     }
 
+    /// Change how rounds start, from the next `reset` on.
+    pub fn configure(&mut self, setup: Setup) {
+        self.setup = Setup {
+            level: setup.level.clamp(1, 27),
+            lives: setup.lives.clamp(1, 9),
+            speed: setup.speed.clamp(0.5, 2.0),
+            lock_time: setup.lock_time.clamp(1.0, 30.0),
+        };
+    }
+
     pub fn reset(&mut self) {
-        self.level = 1;
-        self.lives = 3;
+        self.level = self.setup.level;
+        self.lives = self.setup.lives;
         self.score = 0.0;
         self.combo = 1.0;
         self.broken = 0;
@@ -272,7 +300,7 @@ impl Game {
         self.slow = 0.0;
         self.clearing = 0.0;
         self.speed = self.base_speed();
-        self.paddle_width = PADDLE_BASE_W;
+        self.paddle_width = self.level_paddle();
         self.paddle_x = 0.0;
         self.build_board();
         self.serve();
@@ -331,11 +359,15 @@ impl Game {
     // --- balls ---------------------------------------------------------------
 
     fn base_speed(&self) -> f64 {
-        8.8 + (self.level as f64 - 1.0) * 0.9
+        (8.8 + (self.level as f64 - 1.0) * 0.9) * self.setup.speed
+    }
+
+    fn level_paddle(&self) -> f64 {
+        (PADDLE_BASE_W - (self.level as f64 - 1.0) * 0.14).max(PADDLE_MIN_W)
     }
 
     fn rally_speed(&self) -> f64 {
-        self.base_speed() + (self.broken as f64 * 0.045).min(2.4)
+        self.base_speed() + (self.broken as f64 * 0.045).min(2.4) * self.setup.speed
     }
 
     /// Move every ball, in steps short enough that none can skip through a
@@ -591,7 +623,7 @@ impl Game {
 
     fn lock_cages(&mut self) {
         self.locked = true;
-        self.lock_left = CAGE_LOCK_TIME;
+        self.lock_left = self.setup.lock_time;
         self.next_drop = 0.12;
         self.steel_pulse = 1.0;
         for i in 0..MAX_BALLS {
@@ -866,7 +898,7 @@ impl Game {
         self.level += 1;
         self.build_board();
         self.speed = self.base_speed();
-        self.paddle_width = (PADDLE_BASE_W - (self.level as f64 - 1.0) * 0.14).max(PADDLE_MIN_W);
+        self.paddle_width = self.level_paddle();
         self.serve();
         self.emit(Event::Banner(Banner::Level));
         self.sound(659.25, 0.14, Wave::Triangle, 659.25, 0.1);

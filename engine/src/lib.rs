@@ -15,7 +15,7 @@ pub mod layout;
 mod math;
 mod view;
 
-pub use game::{Game, Input, Scene};
+pub use game::{Game, Input, Scene, Setup};
 pub use view::{Banner, Event, View};
 
 pub const COLS: usize = 13;
